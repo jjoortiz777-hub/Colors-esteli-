@@ -2,57 +2,87 @@
 <html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Panel | Colors Estelí</title>
 <style>
-body{max-width:520px;margin:auto;padding:16px;background:#101329;color:#fff;font:15px system-ui}
-input,button{display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:13px;border-radius:12px;border:1px solid #444c75;background:#191f3d;color:#fff;font:inherit}
-button{background:#ff3d81;border:0;font-weight:800}button:disabled{opacity:.5}
+body{max-width:520px;margin:auto;padding:16px;background:#0b0505;color:#fff;font:15px system-ui}
+input,button{display:block;width:100%;box-sizing:border-box;margin:6px 0 12px;padding:13px;border-radius:12px;border:1px solid #633;background:#1b0b0b;color:#fff;font:inherit}
+button{background:#d5101f;border:0;font-weight:800}button:disabled{opacity:.5}#msg{position:sticky;top:0;background:#000;padding:10px}
 </style>
 <h1>Panel privado</h1>
+<p id="msg">Listo para trabajar.</p>
 <label>Clave de GitHub<input id="clave" type="password"></label>
-<label>Nombre<input id="nombre"></label>
+<h2>Camiseta para la tienda</h2>
+<input id="pn" placeholder="Nombre"><input id="pp" placeholder="Precio, ej. C$ 350"><input id="pt" placeholder="Tallas, ej. S, M, L">
+<label>Foto (1080×1350)<input id="pf" type="file" accept="image/*"></label>
+<button id="pg">Publicar camiseta</button><div id="catalogo"></div>
+<h2>Magia de cámara (AR)</h2>
+<input id="nombre" placeholder="Nombre del diseño">
 <label>Imagen del diseño<input id="img" type="file" accept="image/*"></label>
 <label>Video MP4 (máx. 20 MB)<input id="vid" type="file" accept="video/mp4"></label>
-<button id="guardar">Publicar diseño</button>
-<p id="msg"></p>
-<div id="lista"></div>
+<button id="guardar">Publicar magia</button>
+<button id="rapida">Acelerar cámara</button><div id="disenos"></div>
 <script>
 const $=id=>document.getElementById(id);
 const api=`https://api.github.com/repos/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/contents/`;
 try{$('clave').value=localStorage.getItem('clave')||''}catch(e){}
-async function gh(ruta,opc={}){
-  const r=await fetch(api+ruta,{...opc,cache:'no-store',headers:{Authorization:'Bearer '+$('clave').value.trim(),Accept:'application/vnd.github+json'}});
+async function gh(ruta,opc={},tipo='object+json'){
+  const r=await fetch(api+ruta,{...opc,cache:'no-store',headers:{Authorization:'Bearer '+$('clave').value.trim(),Accept:'application/vnd.github.'+tipo}});
   if(r.status===404&&!opc.method)return null;
-  if(!r.ok)throw Error('GitHub respondió '+r.status+'. Revisá la clave y sus permisos.');
-  return r.json();
+  if(!r.ok)throw Error('GitHub respondió '+r.status+'. Probá de nuevo o revisá la clave.');
+  return tipo==='raw'?r.blob():r.json();
 }
 const b64=f=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(f)});
-const subir=(ruta,content,sha)=>gh(ruta,{method:'PUT',body:JSON.stringify({message:'Actualizar catálogo',content,sha})});
-async function leer(){
-  const f=await gh('disenos.json');
-  if(!f)return{l:[]};
-  const bytes=Uint8Array.from(atob(f.content.replace(/\n/g,'')),c=>c.charCodeAt(0));
-  return{l:JSON.parse(new TextDecoder().decode(bytes)),sha:f.sha};
+const subir=async(ruta,blob,sha)=>gh(ruta,{method:'PUT',body:JSON.stringify({message:'Actualizar '+ruta,content:await b64(blob),sha})});
+const reemplazar=async(ruta,blob)=>subir(ruta,blob,(await gh(ruta))?.sha);
+async function leer(n){
+  const f=await gh(n+'.json');
+  if(!f)return[];
+  const t=await gh(n+'.json',{},'raw');return JSON.parse(await t.text());
 }
-const escribir=(l,sha)=>subir('disenos.json',btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(l)))),sha);
-function pintar(l){
-  $('lista').replaceChildren(...l.map(d=>{
+const escribir=(n,l)=>reemplazar(n+'.json',new Blob([JSON.stringify(l)]));
+async function preparar(){
+  const l=await leer('disenos');if(!l.length)return;
+  $('msg').textContent='Preparando la cámara rápida…';
+  await import('https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js');
+  const fotos=[];
+  for(const d of l)fotos.push(await createImageBitmap(await gh(d.img,{},'raw')));
+  const c=new window.MINDAR.IMAGE.Compiler();
+  await c.compileImageTargets(fotos,p=>$('msg').textContent='Preparando '+Math.round(p)+'%');
+  await reemplazar('targets.mind',new Blob([await c.exportData()]));
+  await reemplazar('targets.json',new Blob([JSON.stringify({ids:l.map(d=>d.id).join(),v:Date.now()})]));
+}
+function pintar(n,l){
+  $(n).replaceChildren(...l.map(d=>{
     const b=document.createElement('button');b.textContent='Quitar: '+d.nombre;
-    b.onclick=()=>confirm('¿Quitar '+d.nombre+'?')&&tarea(async()=>{const a=await leer(),n=a.l.filter(x=>x.id!==d.id);await escribir(n,a.sha);pintar(n)});
+    b.onclick=()=>confirm('¿Quitar '+d.nombre+'?')&&tarea(async()=>{const r=(await leer(n)).filter(x=>x.id!==d.id);await escribir(n,r);pintar(n,r);if(n==='disenos')await preparar()});
     return b}));
 }
 async function tarea(f){
-  $('guardar').disabled=true;$('msg').textContent='Trabajando…';
-  try{await f();try{localStorage.setItem('clave',$('clave').value.trim())}catch(e){}$('msg').textContent='Listo. Los clientes lo verán en unos minutos.'}
-  catch(e){$('msg').textContent=e.message}
-  $('guardar').disabled=false;
+  document.querySelectorAll('button').forEach(b=>b.disabled=true);$('msg').textContent='Trabajando, no cerrés la página…';
+  try{await f();try{localStorage.setItem('clave',$('clave').value.trim())}catch(e){}$('msg').textContent='Listo. Se verá en unos minutos.'}
+  catch(e){$('msg').textContent=e.message||'Algo falló. Probá de nuevo.'}
+  document.querySelectorAll('button').forEach(b=>b.disabled=false);
 }
+async function reducir(f){
+  const b=await createImageBitmap(f),c=document.createElement('canvas'),k=Math.min(1,1080/b.width);
+  c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+  return new Promise(ok=>c.toBlob(ok,'image/jpeg',.85));
+}
+async function agregar(n,item){const l=await leer(n);l.push(item);await escribir(n,l);pintar(n,l)}
+$('pg').onclick=()=>tarea(async()=>{
+  const f=$('pf').files[0],nombre=$('pn').value.trim();
+  if(!f||!nombre)throw Error('Falta el nombre o la foto.');
+  const id=Date.now(),img=`media/p${id}.jpg`;
+  await subir(img,await reducir(f));
+  await agregar('catalogo',{id,nombre,precio:$('pp').value.trim(),tallas:$('pt').value.trim(),img});
+});
 $('guardar').onclick=()=>tarea(async()=>{
   const i=$('img').files[0],v=$('vid').files[0];
   if(!i||!v)throw Error('Falta la imagen o el video.');
   if(v.size>20e6)throw Error('El video pesa más de 20 MB.');
   const id=Date.now(),img=`media/${id}.${i.name.split('.').pop()}`,vid=`media/${id}.mp4`;
-  await subir(img,await b64(i));await subir(vid,await b64(v));
-  const a=await leer();a.l.push({id,nombre:$('nombre').value.trim()||'Diseño',img,vid});
-  await escribir(a.l,a.sha);pintar(a.l);
+  await subir(img,i);await subir(vid,v);
+  await agregar('disenos',{id,nombre:$('nombre').value.trim()||'Diseño',img,vid});
+  await preparar();
 });
-if($('clave').value)tarea(async()=>pintar((await leer()).l));
+$('rapida').onclick=()=>tarea(preparar);
+if($('clave').value)tarea(async()=>{for(const n of ['catalogo','disenos'])pintar(n,await leer(n))});
 </script></html>
