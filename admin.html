@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panel | Colors Estelí</title>
+<style>
+body{max-width:520px;margin:auto;padding:16px;background:#101329;color:#fff;font:15px system-ui}
+input,button{display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:13px;border-radius:12px;border:1px solid #444c75;background:#191f3d;color:#fff;font:inherit}
+button{background:#ff3d81;border:0;font-weight:800}button:disabled{opacity:.5}
+</style>
+<h1>Panel privado</h1>
+<label>Clave de GitHub<input id="clave" type="password"></label>
+<label>Nombre<input id="nombre"></label>
+<label>Imagen del diseño<input id="img" type="file" accept="image/*"></label>
+<label>Video MP4 (máx. 20 MB)<input id="vid" type="file" accept="video/mp4"></label>
+<button id="guardar">Publicar diseño</button>
+<p id="msg"></p>
+<div id="lista"></div>
+<script>
+const $=id=>document.getElementById(id);
+const api=`https://api.github.com/repos/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/contents/`;
+try{$('clave').value=localStorage.getItem('clave')||''}catch(e){}
+async function gh(ruta,opc={}){
+  const r=await fetch(api+ruta,{...opc,cache:'no-store',headers:{Authorization:'Bearer '+$('clave').value.trim(),Accept:'application/vnd.github+json'}});
+  if(r.status===404&&!opc.method)return null;
+  if(!r.ok)throw Error('GitHub respondió '+r.status+'. Revisá la clave y sus permisos.');
+  return r.json();
+}
+const b64=f=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(f)});
+const subir=(ruta,content,sha)=>gh(ruta,{method:'PUT',body:JSON.stringify({message:'Actualizar catálogo',content,sha})});
+async function leer(){
+  const f=await gh('disenos.json');
+  if(!f)return{l:[]};
+  const bytes=Uint8Array.from(atob(f.content.replace(/\n/g,'')),c=>c.charCodeAt(0));
+  return{l:JSON.parse(new TextDecoder().decode(bytes)),sha:f.sha};
+}
+const escribir=(l,sha)=>subir('disenos.json',btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(l)))),sha);
+function pintar(l){
+  $('lista').replaceChildren(...l.map(d=>{
+    const b=document.createElement('button');b.textContent='Quitar: '+d.nombre;
+    b.onclick=()=>confirm('¿Quitar '+d.nombre+'?')&&tarea(async()=>{const a=await leer(),n=a.l.filter(x=>x.id!==d.id);await escribir(n,a.sha);pintar(n)});
+    return b}));
+}
+async function tarea(f){
+  $('guardar').disabled=true;$('msg').textContent='Trabajando…';
+  try{await f();try{localStorage.setItem('clave',$('clave').value.trim())}catch(e){}$('msg').textContent='Listo. Los clientes lo verán en unos minutos.'}
+  catch(e){$('msg').textContent=e.message}
+  $('guardar').disabled=false;
+}
+$('guardar').onclick=()=>tarea(async()=>{
+  const i=$('img').files[0],v=$('vid').files[0];
+  if(!i||!v)throw Error('Falta la imagen o el video.');
+  if(v.size>20e6)throw Error('El video pesa más de 20 MB.');
+  const id=Date.now(),img=`media/${id}.${i.name.split('.').pop()}`,vid=`media/${id}.mp4`;
+  await subir(img,await b64(i));await subir(vid,await b64(v));
+  const a=await leer();a.l.push({id,nombre:$('nombre').value.trim()||'Diseño',img,vid});
+  await escribir(a.l,a.sha);pintar(a.l);
+});
+if($('clave').value)tarea(async()=>pintar((await leer()).l));
+</script></html>
